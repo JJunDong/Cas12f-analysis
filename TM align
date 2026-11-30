@@ -1,0 +1,92 @@
+
+from pathlib import Path
+from itertools import combinations
+import subprocess
+import re
+import csv
+
+# 路径设置
+tmalign = Path.home() / "Desktop/TM_align/TMalign"
+pdb_dir = Path.home() / "Desktop/Cas12f/TM Score/pdb"
+output = pdb_dir.parent / "TM_score_matrix.csv"
+
+# 读取所有 PDB 文件
+files = sorted(
+    p for p in pdb_dir.iterdir()
+    if p.is_file() and p.suffix.lower() == ".pdb"
+)
+
+names = [p.stem for p in files]
+n = len(files)
+total = n * (n - 1) // 2
+
+if not tmalign.is_file():
+    raise FileNotFoundError(tmalign)
+
+if n < 2:
+    raise ValueError("PDB 文件不足两个")
+
+print(f"检测到 {n} 个 PDB 文件")
+print(f"共需进行 {total} 次结构比对")
+
+# 初始化矩阵
+matrix = [[""] * n for _ in range(n)]
+
+for i in range(n):
+    matrix[i][i] = "1.00000"
+
+# 两两结构比对
+failed = 0
+
+for k, (i, j) in enumerate(
+    combinations(range(n), 2), 1
+):
+    print(f"[{k}/{total}] {names[i]} vs {names[j]}",
+          flush=True)
+
+    try:
+        result = subprocess.run(
+            [
+                str(tmalign),
+                str(files[i]),
+                str(files[j]),
+                "-a", "T"
+            ],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+
+        # 提取平均长度归一化的 TM-score
+        match = re.search(
+            r"TM-score\s*=\s*([\d.]+)"
+            r"[^\n]*average length",
+            result.stdout,
+            re.IGNORECASE
+        )
+
+        if match is None:
+            raise ValueError("未找到平均长度 TM-score")
+
+        score = f"{float(match.group(1)):.5f}"
+
+        matrix[i][j] = score
+        matrix[j][i] = score
+
+    except Exception as e:
+        failed += 1
+        print(f"比对失败: {e}")
+
+# 输出 CSV 矩阵
+with open(output, "w", newline="",
+          encoding="utf-8-sig") as f:
+    writer = csv.writer(f)
+    writer.writerow(["Protein"] + names)
+
+    for name, row in zip(names, matrix):
+        writer.writerow([name] + row)
+
+print("\n分析完成")
+print(f"成功比对：{total - failed}/{total}")
+print(f"失败比对：{failed}")
+print(f"结果文件：{output}")
